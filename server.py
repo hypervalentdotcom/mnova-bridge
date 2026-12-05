@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any, Literal
@@ -31,11 +32,11 @@ def _tmp_dir() -> Path:
         os.path.join(os.environ.get("PUBLIC", r"C:\Users\Public"), "mnova-bridge-tmp"),
     ]
     for c in candidates:
-        if c and " " not in c and "," not in c:
+        if c and not any(ch in c for ch in " ,'\""):
             p = Path(c)
             p.mkdir(parents=True, exist_ok=True)
             return p
-    raise RuntimeError("No temp folder without spaces/commas found; set MNOVA_BRIDGE_TMP.")
+    raise RuntimeError("No temp folder without spaces, commas or quotes found; set MNOVA_BRIDGE_TMP.")
 
 
 TMP = _tmp_dir()
@@ -44,9 +45,13 @@ _lock = asyncio.Lock()
 
 def _fmt(x: Any) -> str:
     s = repr(float(x)) if isinstance(x, (int, float)) and not isinstance(x, bool) else str(x)
-    if "," in s or '"' in s:
-        raise ValueError(f"argument may not contain commas or quotes: {s!r}")
+    if any(c in s for c in ',"\'\r\n\0'):
+        raise ValueError(f"argument may not contain commas, quotes or line breaks: {s!r}")
     return s
+
+
+def _clamp(n: int, lo: int, hi: int) -> int:
+    return max(lo, min(int(n), hi))
 
 
 async def _mnova_running() -> bool:
@@ -136,10 +141,15 @@ mcp = MCPServer(
 
 # ---------------- read tools ----------------
 
+# Selectors end up inside Mnova's "-sf function,arg,..." string: allow only plain characters
+# (letters, digits, space and - _ . + / ( ) # : [ ] =), which covers indexes, nuclei, experiments and titles.
+_SEL_OK = re.compile(r"[\w .+\-/()#:\[\]=]{1,100}")
+
+
 def _sel(spectrum: str | int | None) -> str:
     s = "-" if spectrum is None or str(spectrum).strip() == "" else str(spectrum).strip()
-    if "," in s or '"' in s:
-        raise ValueError("spectrum selector may not contain commas or quotes")
+    if not _SEL_OK.fullmatch(s):
+        raise ValueError("spectrum selector: up to 100 letters, digits, spaces or - _ . + / ( ) # : [ ] =")
     return s
 
 
@@ -170,7 +180,7 @@ async def mnova_get_multiplets(spectrum: str | int | None = None) -> dict:
 async def mnova_get_peaks(max_n: int = 100, spectrum: str | int | None = None) -> dict:
     """The max_n most intense picked peaks. 1D: delta (ppm), intensity, sorted by delta descending.
     2D: delta_f2 (direct), delta_f1, intensity."""
-    return await _call("mb_getPeaks", _sel(spectrum), int(max_n))
+    return await _call("mb_getPeaks", _sel(spectrum), _clamp(max_n, 1, 5000))
 
 
 @mcp.tool()
@@ -183,7 +193,7 @@ async def mnova_get_integrals(spectrum: str | int | None = None) -> dict:
 async def mnova_get_region(from_ppm: float, to_ppm: float, max_points: int = 512, spectrum: str | int | None = None) -> dict:
     """1D only. Spectrum intensities between from_ppm and to_ppm, downsampled to at most max_points
     (keeps the largest |intensity| of each bucket so peaks survive)."""
-    return await _call("mb_getRegion", _sel(spectrum), from_ppm, to_ppm, int(max_points))
+    return await _call("mb_getRegion", _sel(spectrum), from_ppm, to_ppm, _clamp(max_points, 2, 8192))
 
 
 @mcp.tool()
@@ -329,7 +339,7 @@ async def mnova_get_region_2d(f2_from_ppm: float, f2_to_ppm: float, f1_from_ppm:
     """2D only. Coarse intensity grid of a zone (rows = F1, columns = F2), each cell keeping the signed value of
     largest magnitude. Useful to check a weak or ambiguous cross peak and its sign."""
     return await _call("mb_getRegion2D", _sel(spectrum), f2_from_ppm, f2_to_ppm, f1_from_ppm, f1_to_ppm,
-                       int(max_f2), int(max_f1))
+                       _clamp(max_f2, 2, 256), _clamp(max_f1, 2, 256))
 
 
 @mcp.tool()
