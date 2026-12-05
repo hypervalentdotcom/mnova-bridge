@@ -16,7 +16,7 @@ instance and reads the JSON `{ok, data, errors}` that the script writes.
 
 ```powershell
 & "C:\Program Files\Python314\python.exe" -m venv .venv
-.\.venv\Scripts\python.exe -m pip install mcp
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 ## Claude Desktop
@@ -39,7 +39,25 @@ Read: `mnova_list_spectra`, `mnova_get_state`, `mnova_get_multiplets` (δ, range
 `mnova_get_peaks(max_n)`, `mnova_get_integrals`, `mnova_get_region(from_ppm, to_ppm, max_points)`,
 `mnova_show(from_ppm, to_ppm | full=true)`.
 
-Write: `mnova_set_reference(old_ppm, new_ppm)`, `mnova_process(steps)` with steps among
+2D / analysis (pure Python in `analysis.py`, no molecule-specific values):
+- `mnova_get_region_2d(f2_from, f2_to, f1_from, f1_to)`: signed intensity grid (rows = F1).
+- `mnova_find_solvent_peak(spectrum, apply=False)`: looks for the residual solvent signal by its
+  2H multiplet pattern anywhere in the 1D peak list (table: CDCl3, DMSO-d6, CD3OD, D2O, acetone-d6,
+  C6D6, CD3CN, CD2Cl2, Fulmer et al., Organometallics 2010, 29, 2176; entry chosen from the
+  Solvent parameter). Never assumes where the peak sits; decides only when unambiguous.
+- `mnova_align_axis(spectrum, reference_spectrum, axis, reference_axis, apply=False)`: copies the
+  referencing of a calibrated 1D onto one 2D axis (or another 1D) by best offset between peak lists;
+  refuses when the match is not confident.
+- `mnova_get_correlations(spectrum, min_rel_intensity, f2_range, f1_range, tolerances, ch2_sign)`:
+  clustered 2D peaks, by experiment type. COSY/TOCSY: diagonal removed, symmetric pairs merged.
+  NOESY/ROESY: sign vs diagonal. HSQC/HMQC: multiplicity from the sign only when editing is
+  detected, CH sign calibrated on the residual solvent cross peak (or `ch2_sign`); flags spots near
+  the F1 window edge and opposite-sign artefact pairs. HMBC: grouped by proton, 1J-leak suspects.
+- `mnova_build_table(h1, c13, apt, dept135, dept90, hsqc, cosy, hmbc, auto_select=True)`: raw
+  per-carbon table (attached H + 1H multiplet, COSY partners, HMBC protons, DEPT/APT/HSQC
+  multiplicity with conflicts flagged), plus protons without carbon. No assignment is made.
+
+Write: `mnova_set_reference(old_ppm, new_ppm, axis="f2"|"f1")`, `mnova_process(steps)` with steps among
 `auto_phase, baseline, reference_solvent, peak_picking, multiplet_analysis, auto_integration`,
 `mnova_add_integral(from_ppm, to_ppm)`, `mnova_remove_integral(from_ppm, to_ppm)`,
 `mnova_normalize_integrals(from_ppm, to_ppm, n_h)`.
@@ -54,8 +72,12 @@ There is deliberately no tool to run arbitrary scripts.
 
 - MestReNova must be open, with one instance only. Tools act on the active document
   (the Mnova tab in front); spectra are found on all its pages.
-- 2D support is partial and untested so far: peaks (delta_f2, delta_f1), integrals, F1/F2 zoom.
-  Multiplets, get_region, set_reference, add/normalize integrals are refused for 2D.
+- 2D support (tested on COSY, edited HSQC, HMBC): state, peak picking, peaks (delta_f2 direct /
+  delta_f1 indirect, signed intensity: edited HSQC CH/CH3 vs CH2 have opposite signs), F1/F2 zoom.
+  2D integrals, 2D phase/baseline, TOCSY/NOESY/ROESY untested (no data yet).
+  Multiplets, get_region, add/normalize integrals are refused for 2D; set_reference works per axis.
+- APT/JMOD signs assume 1J(CH) ~ 145 Hz: heteroaromatic CH (1J ~ 200 Hz) can come out inverted or
+  missing. Edited-HSQC signs can be wrong near the F1 window edge. build_table flags such conflicts.
 - Write tools change the document in memory only (nothing is saved), but Mnova's undo is not
   guaranteed to revert them.
 - `reference_solvent` can mis-reference a spectrum that was badly referenced to begin with;
@@ -81,7 +103,7 @@ In `%LOCALAPPDATA%\hermes\config.yaml`, under `mcp_servers:`:
     enabled: true
 ```
 
-Then `/reload-mcp` (or restart the Hermes gateway).
+Then `/reload-mcp` (or `hermes gateway restart`): Hermes keeps the old tool list until reloaded.
 
 ## Requirements
 

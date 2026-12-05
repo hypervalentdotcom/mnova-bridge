@@ -221,8 +221,11 @@ function mb_getState(outPath, sel) {
     try { s.frequency_mhz = spec.frequency(); } catch (e) { r.errors.push("frequency: " + e); }
     try { s.solvent = spec.getParam("Solvent"); } catch (e) { r.errors.push("solvent: " + e); }
     try { s.title = spec.title; } catch (e) {}
-    try { s.n_points = spec.count(1); } catch (e) {}
+    try { if (spec.dimCount > 1) s.n_points = {f2: spec.count(2), f1: spec.count(1)}; else s.n_points = spec.count(1); } catch (e) {}
     try { s.scale_limits = spec.getScaleLimits(); } catch (e) { r.errors.push("scale: " + e); }
+    try { s.full_scale_limits = spec.getFullScaleLimits(); } catch (e) {}
+    try { if (spec.dimCount > 1) s.frequency_f1_mhz = spec.frequency(1); } catch (e) {}
+    try { if (spec.dimCount > 1) s.frequency_mhz = spec.frequency(2); } catch (e) {}
     try { s.n_peaks = spec.peaks().count; } catch (e) { r.errors.push("peaks: " + e); }
     try { s.n_multiplets = spec.multiplets().count; } catch (e) {}
     try { s.n_integrals = spec.integrals().count; } catch (e) { r.errors.push("integrals: " + e); }
@@ -300,6 +303,42 @@ function mb_getRegion(outPath, sel, fromPpm, toPpm, maxPoints) {
   });
 }
 
+// 2D only: intensity grid over F2 [f2From,f2To] x F1 [f1From,f1To], at most maxF2 x maxF1 cells.
+// Each cell keeps the value of largest |intensity| (sign preserved). In 2D, dim 2 = F2 (direct), dim 1 = F1.
+function mb_getRegion2D(outPath, sel, f2From, f2To, f1From, f1To, maxF2, maxF1) {
+  mb_run(outPath, function (r) {
+    var spec = mb_spectrum(sel, r);
+    if (spec.dimCount !== 2) throw "get_region_2d needs a 2D spectrum (this one is " + spec.dimCount + "D).";
+    var mx = Math.max(2, mb_num(maxF2, "max_f2")), my = Math.max(2, mb_num(maxF1, "max_f1"));
+    var x0 = Math.round(spec.unitsToUnits("ppm", "pt", mb_num(f2From, "f2_from"), 2));
+    var x1 = Math.round(spec.unitsToUnits("ppm", "pt", mb_num(f2To, "f2_to"), 2));
+    var y0 = Math.round(spec.unitsToUnits("ppm", "pt", mb_num(f1From, "f1_from"), 1));
+    var y1 = Math.round(spec.unitsToUnits("ppm", "pt", mb_num(f1To, "f1_to"), 1));
+    var nx = spec.count(2), ny = spec.count(1);
+    var xl = Math.max(0, Math.min(x0, x1)), xh = Math.min(nx - 1, Math.max(x0, x1));
+    var yl = Math.max(0, Math.min(y0, y1)), yh = Math.min(ny - 1, Math.max(y0, y1));
+    var sx = Math.max(1, Math.ceil((xh - xl + 1) / mx)), sy = Math.max(1, Math.ceil((yh - yl + 1) / my));
+    var f2 = [], f1 = [], grid = [], gmax = 0;
+    for (var i = xl; i <= xh; i += sx) f2.push(spec.unitsToUnits("pt", "ppm", Math.min(i + (sx - 1) / 2, xh), 2));
+    for (var j = yl; j <= yh; j += sy) {
+      f1.push(spec.unitsToUnits("pt", "ppm", Math.min(j + (sy - 1) / 2, yh), 1));
+      var row = [];
+      for (var i2 = xl; i2 <= xh; i2 += sx) {
+        var best = 0;
+        for (var jj = j; jj < Math.min(j + sy, yh + 1); jj++)
+          for (var ii = i2; ii < Math.min(i2 + sx, xh + 1); ii++) { var v = spec.real(jj, ii); if (Math.abs(v) > Math.abs(best)) best = v; }
+        if (Math.abs(best) > gmax) gmax = Math.abs(best);
+        row.push(best);
+      }
+      grid.push(row);
+    }
+    r.data.f2_ppm = f2; r.data.f1_ppm = f1; r.data.grid_rows_are_f1 = true;
+    r.data.max_abs = gmax; r.data.intensity = grid;
+    r.data.points_per_cell = {f2: sx, f1: sy};
+    r.ok = true;
+  });
+}
+
 // For 2D: (fromPpm,toPpm) zoom F2 (direct, horizontal); (f1From,f1To) zoom F1 when given ("-" = unchanged).
 function mb_show(outPath, sel, fromPpm, toPpm, full, f1From, f1To) {
   mb_run(outPath, function (r) {
@@ -331,17 +370,33 @@ function mb_procStep(spec, r, label, params) {
   r.data.steps.push({step: label, ok: ok !== false});
 }
 
-function mb_setReference(outPath, sel, oldPpm, newPpm) {
+// axis: "x"/"f2" (direct, horizontal) or "f1" (indirect, 2D only). autotune "1": snap to the local
+// maximum within +-tol ppm of oldPpm (1D only). In 2D, dim 2 = F2 and dim 1 = F1; in 1D, dim 1.
+function mb_setReference(outPath, sel, oldPpm, newPpm, axis, autotune, tol) {
   mb_run(outPath, function (r) {
     var spec = mb_spectrum(sel, r);
-    mb_require1D(spec, "set_reference");
     var o = mb_num(oldPpm, "old_ppm"), n = mb_num(newPpm, "new_ppm");
+    var ax = String(axis || "f2").toLowerCase();
+    var dim;
+    if (spec.dimCount === 1) {
+      if (ax === "f1") throw "A 1D spectrum has no F1 axis.";
+      dim = 1;
+    } else {
+      dim = (ax === "f1") ? 1 : 2;
+    }
+    var at = (String(autotune) === "1") && spec.dimCount === 1;
+    var t = (tol === undefined || String(tol) === "-") ? 0.05 : mb_num(tol, "tolerance");
     r.data.steps = [];
     // turn off solvent referencing so it does not override the manual reference later
-    mb_procStep(spec, r, "ref_by_solvent_off", {"Ref.ReferenceBySolvent": false});
-    spec.reference(1, o, n, true, 0.05, "");
+    try { mb_procStep(spec, r, "ref_by_solvent_off", {"Ref.ReferenceBySolvent": false}); } catch (e) { r.data.steps.push({step: "ref_by_solvent_off", ok: false, note: String(e)}); }
+    var before = spec.getScaleLimits();
+    if (at) spec.reference(dim, o, n, true, t, ""); else spec.reference(dim, o, n, false);
     mb_refresh(spec);
-    r.data.scale_limits = spec.getScaleLimits();
+    var after = spec.getScaleLimits();
+    r.data.axis = (spec.dimCount === 1) ? "x" : (dim === 2 ? "f2" : "f1");
+    r.data.autotune = at;
+    r.data.scale_before = before; r.data.scale_after = after;
+    r.data.applied_shift_ppm = (dim === 1 && spec.dimCount === 2) ? (after.fromY - before.fromY) : (after.fromX - before.fromX);
     r.ok = true;
   });
 }

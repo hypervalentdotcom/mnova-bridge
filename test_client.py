@@ -28,7 +28,7 @@ async def main(calls):
                 if payload is None:
                     payload = [getattr(c, "text", str(c)) for c in res.content]
                 print(f"\n=== {name} {json.dumps(args)}  ({dt:.2f} s, is_error={res.is_error})")
-                print(json.dumps(payload, indent=1, ensure_ascii=False)[:4000], flush=True)
+                print(json.dumps(payload, indent=1, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":
