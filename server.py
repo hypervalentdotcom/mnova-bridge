@@ -7,6 +7,7 @@ and reads the JSON that the script writes ({ok, data, errors}).
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import re
@@ -139,6 +140,17 @@ mcp = MCPServer(
 )
 
 
+def _safe(fn):
+    """Return invalid arguments (ValueError, e.g. a bad spectrum selector) as {ok: false} like other errors."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await fn(*args, **kwargs)
+        except ValueError as e:
+            return {"ok": False, "data": {}, "errors": [str(e)]}
+    return wrapper
+
+
 # ---------------- read tools ----------------
 
 # Selectors end up inside Mnova's "-sf function,arg,..." string: allow only plain characters
@@ -154,6 +166,7 @@ def _sel(spectrum: str | int | None) -> str:
 
 
 @mcp.tool()
+@_safe
 async def mnova_list_spectra() -> dict:
     """List every NMR spectrum of the active Mnova document: index, page, dim (1D/2D), nucleus
     (F2 for 2D, plus nucleus_f1), experiment type, pulse sequence, solvent, title, which one is
@@ -163,6 +176,7 @@ async def mnova_list_spectra() -> dict:
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_state(spectrum: str | int | None = None) -> dict:
     """Mnova version, document, number of spectra, and a summary of one spectrum: dim, nucleus,
     frequency (MHz), solvent, scale limits (displayed ppm range), counts of peaks, multiplets and integrals."""
@@ -170,6 +184,7 @@ async def mnova_get_state(spectrum: str | int | None = None) -> dict:
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_multiplets(spectrum: str | int | None = None) -> dict:
     """Multiplets of a 1D spectrum: delta (ppm), range, category (s, d, t, m...), nH,
     raw integral and J couplings in Hz (empty list when the multiplet has none, e.g. 'm' or 's')."""
@@ -177,6 +192,7 @@ async def mnova_get_multiplets(spectrum: str | int | None = None) -> dict:
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_peaks(max_n: int = 100, spectrum: str | int | None = None) -> dict:
     """The max_n most intense picked peaks. 1D: delta (ppm), intensity, sorted by delta descending.
     2D: delta_f2 (direct), delta_f1, intensity."""
@@ -184,12 +200,14 @@ async def mnova_get_peaks(max_n: int = 100, spectrum: str | int | None = None) -
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_integrals(spectrum: str | int | None = None) -> dict:
     """Integrals of a spectrum: ppm ranges, raw values, normalized values and norm_value."""
     return await _call("mb_getIntegrals", _sel(spectrum))
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_region(from_ppm: float, to_ppm: float, max_points: int = 512, spectrum: str | int | None = None) -> dict:
     """1D only. Spectrum intensities between from_ppm and to_ppm, downsampled to at most max_points
     (keeps the largest |intensity| of each bucket so peaks survive)."""
@@ -197,6 +215,7 @@ async def mnova_get_region(from_ppm: float, to_ppm: float, max_points: int = 512
 
 
 @mcp.tool()
+@_safe
 async def mnova_show(from_ppm: float | None = None, to_ppm: float | None = None, full: bool = False,
                      f1_from_ppm: float | None = None, f1_to_ppm: float | None = None,
                      spectrum: str | int | None = None) -> dict:
@@ -213,6 +232,7 @@ async def mnova_show(from_ppm: float | None = None, to_ppm: float | None = None,
 # ---------------- write tools ----------------
 
 @mcp.tool()
+@_safe
 async def mnova_set_reference(old_ppm: float, new_ppm: float, axis: Literal["f2", "f1"] = "f2",
                               autotune: bool = True, spectrum: str | int | None = None) -> dict:
     """Re-reference one axis so that old_ppm becomes new_ppm. axis: 'f2' = horizontal/direct axis
@@ -251,6 +271,7 @@ def _info(st: dict) -> dict:
 
 
 @mcp.tool()
+@_safe
 async def mnova_find_solvent_peak(spectrum: str | int | None = None, apply: bool = False) -> dict:
     """1D only (1H or 13C). Looks for the residual solvent signal of the spectrum's Solvent parameter
     (table: CDCl3, DMSO-d6, CD3OD, D2O, acetone-d6, C6D6, CD3CN, CD2Cl2; Fulmer et al. 2010) WITHOUT assuming
@@ -300,6 +321,7 @@ async def _axis_positions(sel: str, axis: str) -> tuple[list[float], str, dict]:
 
 
 @mcp.tool()
+@_safe
 async def mnova_align_axis(spectrum: str | int, reference_spectrum: str | int, axis: Literal["f2", "f1"] = "f2",
                            reference_axis: Literal["f2", "f1"] = "f2", tolerance_ppm: float | None = None,
                            max_shift_ppm: float | None = None, apply: bool = False) -> dict:
@@ -334,6 +356,7 @@ async def mnova_align_axis(spectrum: str | int, reference_spectrum: str | int, a
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_region_2d(f2_from_ppm: float, f2_to_ppm: float, f1_from_ppm: float, f1_to_ppm: float,
                               max_f2: int = 32, max_f1: int = 32, spectrum: str | int | None = None) -> dict:
     """2D only. Coarse intensity grid of a zone (rows = F1, columns = F2), each cell keeping the signed value of
@@ -343,6 +366,7 @@ async def mnova_get_region_2d(f2_from_ppm: float, f2_to_ppm: float, f1_from_ppm:
 
 
 @mcp.tool()
+@_safe
 async def mnova_get_correlations(spectrum: str | int | None = None, min_rel_intensity: float = 0.02,
                                  f2_range: list[float] | None = None, f1_range: list[float] | None = None,
                                  tolerance_f2: float | None = None, tolerance_f1: float | None = None,
@@ -390,6 +414,7 @@ def _auto_pick(spectra: list[dict], want: str) -> list[dict]:
 
 
 @mcp.tool()
+@_safe
 async def mnova_build_table(h1: str | int | None = None, c13: str | int | None = None,
                             apt: str | int | None = None, dept135: str | int | None = None,
                             dept90: str | int | None = None, hsqc: str | int | None = None,
@@ -475,6 +500,7 @@ Step = Literal["auto_phase", "baseline", "reference_solvent", "peak_picking", "m
 
 
 @mcp.tool()
+@_safe
 async def mnova_process(steps: list[Step], spectrum: str | int | None = None) -> dict:
     """Apply processing steps in order: auto_phase (Regions Analysis), baseline (Bernstein, order 3),
     reference_solvent (may mis-reference a badly referenced spectrum: check the result),
@@ -485,12 +511,14 @@ async def mnova_process(steps: list[Step], spectrum: str | int | None = None) ->
 
 
 @mcp.tool()
+@_safe
 async def mnova_add_integral(from_ppm: float, to_ppm: float, spectrum: str | int | None = None) -> dict:
     """1D only. Add an integral over [from_ppm, to_ppm] and return the updated integral list."""
     return await _call("mb_addIntegral", _sel(spectrum), from_ppm, to_ppm)
 
 
 @mcp.tool()
+@_safe
 async def mnova_remove_integral(from_ppm: float, to_ppm: float, spectrum: str | int | None = None) -> dict:
     """1D only. Remove the integral(s) lying inside [from_ppm, to_ppm]; if none lies fully inside,
     remove the one overlapping it most. Returns what was removed and the remaining integrals."""
@@ -498,6 +526,7 @@ async def mnova_remove_integral(from_ppm: float, to_ppm: float, spectrum: str | 
 
 
 @mcp.tool()
+@_safe
 async def mnova_normalize_integrals(from_ppm: float, to_ppm: float, n_h: float, spectrum: str | int | None = None) -> dict:
     """1D only. Normalize integrals so that the existing integral overlapping [from_ppm, to_ppm]
     (e.g. a multiplet's range) reads n_h."""
