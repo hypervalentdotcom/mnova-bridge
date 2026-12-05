@@ -93,9 +93,9 @@ In `%LOCALAPPDATA%\hermes\config.yaml`, under `mcp_servers:`:
 
 ```yaml
   mnova-bridge:
-    command: C:\Users\oscar\Documents\Connecteurs\mnova-bridge\.venv\Scripts\python.exe
+    command: C:\Users\YOU\Documents\Connecteurs\mnova-bridge\.venv\Scripts\python.exe
     args:
-      - C:\Users\oscar\Documents\Connecteurs\mnova-bridge\server.py
+      - C:\Users\YOU\Documents\Connecteurs\mnova-bridge\server.py
     env:
       MNOVA_EXE: C:\Program Files\MestReNova\MestReNova.exe
     timeout: 120
