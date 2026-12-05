@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mnova-bridge": {
+      "command": "C:\\Users\\oscar\\mnova-bridge\\.venv\\Scripts\\python.exe",
+      "args": ["C:\\Users\\oscar\\mnova-bridge\\server.py"],
+      "env": {
+        "MNOVA_EXE": "C:\\Program Files\\MestReNova\\MestReNova.exe"
+      }
+    }
+  }
+}
